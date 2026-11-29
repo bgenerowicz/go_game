@@ -34,6 +34,13 @@ var analysis_mode_toggle: CheckButton
 var puzzle_toggle: CheckButton
 var puzzle_label: Label
 var puzzle_mode: bool = false
+## Setting up a position: the board edits the root's setup stones (see
+## _start_setup). mode is "setup" meanwhile.
+var setup_card: Control
+var setup_help: Label
+var setup_turn: OptionButton
+var setup_stone: OptionButton
+var _analysis_card: Control
 var _circles_help: Label
 ## Side-panel parts that change with the mode (see _update_panel_mode).
 var _actions: GridContainer
@@ -255,6 +262,7 @@ func _build_ui() -> void:
 	board_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	board_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	board_view.point_clicked.connect(_on_board_clicked)
+	board_view.point_alt_clicked.connect(_on_board_alt_clicked)
 	board_view.point_hovered.connect(_on_board_hovered)
 	board_view.navigate_requested.connect(_on_navigate)
 	body.add_child(board_view)
@@ -313,6 +321,7 @@ func _build_menu() -> MenuBar:
 	var game_menu: PopupMenu = PopupMenu.new()
 	game_menu.name = "Game"
 	game_menu.add_item("New game", 1)
+	game_menu.add_item("Set up a position (E)", 5)
 	game_menu.add_separator()
 	game_menu.add_item("Pass", 2)
 	game_menu.add_item("Undo move pair", 3)
@@ -395,14 +404,65 @@ func _build_side_panel() -> VBoxContainer:
 	actions.add_theme_constant_override("h_separation", 6)
 	actions.add_theme_constant_override("v_separation", 6)
 	for entry in [["Pass", _on_pass], ["Undo", _on_undo], ["Resign", _on_resign],
-			["New game", _on_new_game]]:
+			["New game", _on_new_game], ["Set up position", _start_setup]]:
 		var button: Button = _button(String(entry[0]), entry[1] as Callable)
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		actions.add_child(button)
 	game.add_child(actions)
 
 	# --- Engine view of the shown position ----------------------------------
+	# --- Setting up a position (only shown while doing it) ------------------
+	var setup: VBoxContainer = _section(panel, "SetupCard", "Set up a position")
+	setup_card = setup.get_parent()
+	setup_card.visible = false
+	setup_help = _text_label("SetupHelp", FONT_SMALL, COLOR_TEXT)
+	setup_help.text = SETUP_HELP
+	setup.add_child(setup_help)
+	var turn_row: HBoxContainer = HBoxContainer.new()
+	turn_row.add_theme_constant_override("separation", 8)
+	var turn_title: Label = _text_label("SetupTurnTitle", FONT_SMALL, COLOR_MUTED)
+	turn_title.text = "To play:"
+	# A wrapping label in a row has no width of its own and folds to one letter.
+	turn_title.autowrap_mode = TextServer.AUTOWRAP_OFF
+	turn_row.add_child(turn_title)
+	setup_turn = OptionButton.new()
+	setup_turn.name = "SetupTurn"
+	setup_turn.add_item("Black", Board.Stone.BLACK)
+	setup_turn.add_item("White", Board.Stone.WHITE)
+	setup_turn.focus_mode = Control.FOCUS_NONE
+	setup_turn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	setup_turn.item_selected.connect(func(_i: int) -> void: _apply_setup_turn())
+	turn_row.add_child(setup_turn)
+	setup.add_child(turn_row)
+	var stone_row: HBoxContainer = HBoxContainer.new()
+	stone_row.add_theme_constant_override("separation", 8)
+	var stone_title: Label = _text_label("SetupStoneTitle", FONT_SMALL, COLOR_MUTED)
+	stone_title.text = "Click places:"
+	stone_title.autowrap_mode = TextServer.AUTOWRAP_OFF
+	stone_row.add_child(stone_title)
+	setup_stone = OptionButton.new()
+	setup_stone.name = "SetupStone"
+	setup_stone.add_item("Black stones", Board.Stone.BLACK)
+	setup_stone.add_item("White stones", Board.Stone.WHITE)
+	setup_stone.focus_mode = Control.FOCUS_NONE
+	setup_stone.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	setup_stone.item_selected.connect(func(_i: int) -> void:
+		board_view.setup_colour = setup_stone.get_selected_id())
+	stone_row.add_child(setup_stone)
+	setup.add_child(stone_row)
+	var setup_buttons: HBoxContainer = HBoxContainer.new()
+	setup_buttons.add_theme_constant_override("separation", 6)
+	var clear_button: Button = _button("Clear board", _clear_setup)
+	clear_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	setup_buttons.add_child(clear_button)
+	var done_button: Button = _button("Done (E)", _finish_setup)
+	done_button.name = "SetupDone"
+	done_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	setup_buttons.add_child(done_button)
+	setup.add_child(setup_buttons)
+
 	var view: VBoxContainer = _section(panel, "AnalysisCard", "Engine view")
+	_analysis_card = view.get_parent()
 	# Always visible: the way into the engine's view of the current position,
 	# without having to run a full-game review first.
 	analysis_mode_toggle = CheckButton.new()
@@ -417,7 +477,7 @@ func _build_side_panel() -> VBoxContainer:
 	puzzle_toggle.text = "Puzzle mode: life and death (Z)"
 	puzzle_toggle.focus_mode = Control.FOCUS_NONE
 	puzzle_toggle.add_theme_font_size_override("font_size", FONT_SMALL)
-	puzzle_toggle.toggled.connect(_set_puzzle_mode)
+	puzzle_toggle.toggled.connect(_toggle_puzzle_by_hand)
 	view.add_child(puzzle_toggle)
 	puzzle_label = _text_label("PuzzleStatus", FONT_SMALL, COLOR_MUTED)
 	puzzle_label.visible = false
@@ -673,6 +733,8 @@ func _restart_engine() -> void:
 ## Review of the whole game: one query listing every turn of the main
 ## line. Results land in node.analysis, which the graph and mistake list read.
 func _run_review() -> void:
+	if mode == "setup":
+		return
 	if analysis == null or engine == null or not engine.running:
 		_set_review_status("Review needs the engine running")
 		return
@@ -847,7 +909,7 @@ func _goto(node: GameNode) -> void:
 ## Live analysis of the shown position. Analysis.request_live already
 ## terminates the query it replaces, so navigating cancels the old search.
 func _request_live_analysis() -> void:
-	if analysis == null or not live_enabled:
+	if analysis == null or not live_enabled or mode == "setup":
 		return
 	# A finished game is still analysed in review mode: that is when the user
 	# tries variations and wants the engine's view of them.
@@ -911,6 +973,122 @@ func _puzzle_text(node: GameNode) -> String:
 
 static func _colour_name(colour: int) -> String:
 	return "Black" if colour == Board.Stone.BLACK else "White"
+
+
+## Puzzle mode switched by the user (switch, View menu, Z). Puzzles are read
+## in analysis mode, so turning it on during a game switches to that.
+func _toggle_puzzle_by_hand(on: bool) -> void:
+	if on and mode == "play":
+		_set_analysis_mode(true)
+	_set_puzzle_mode(on)
+
+
+const SETUP_HELP: String = "Click an empty point to place a stone of the chosen " \
+	+ "colour (right-click or Shift-click: the other colour). Click a stone to " \
+	+ "remove it. B and W switch the colour."
+
+
+## Starts setting up a position, on an empty board of the same size, komi and
+## rules. A position set up earlier (stones placed, no moves yet) is kept, so
+## it can be edited again. A game is never rewritten: it stays in its file.
+func _start_setup() -> void:
+	if mode == "setup":
+		return
+	if analysis != null:
+		analysis.cancel_live()
+		analysis.cancel_review()
+	live_request_id = ""
+	ai_pending_node = null
+	ai_request_id = ""
+	var old: GameTree = flow.tree
+	var fresh: GameTree = GameTree.new(old.size, old.komi)
+	fresh.rules = old.rules
+	if old.root.children.is_empty():
+		fresh.root.setup_black = old.root.setup_black.duplicate()
+		fresh.root.setup_white = old.root.setup_white.duplicate()
+	SGF.apply_standard_header(fresh)
+	var to_play: int = flow.turn()
+	_forget_review()
+	ai_side = 0
+	# Not a played game: nothing to auto-save until it is saved by hand.
+	_game_from_file = true
+	flow.adopt_tree(fresh)
+	_set_puzzle_mode(false)
+	_set_mode("setup")
+	setup_stone.select(setup_stone.get_item_index(Board.Stone.BLACK))
+	board_view.setup_colour = Board.Stone.BLACK
+	setup_turn.select(setup_turn.get_item_index(to_play))
+	_apply_setup_turn()
+	setup_help.text = SETUP_HELP
+	_refresh()
+
+
+## A click while setting up: an empty point gets a stone (the chosen colour for
+## a plain click, the other one for right/Shift-click), a stone is removed. A stone that would leave a group with no liberties is refused,
+## because the engine cannot read such a position.
+func _setup_click(point: Vector2i, colour: int) -> void:
+	var root_node: GameNode = flow.tree.root
+	var board: Board = flow.tree.board_at(root_node)
+	var existing: int = board.get_stone(point.x, point.y)
+	if existing != Board.Stone.EMPTY:
+		root_node.setup_black.erase(point)
+		root_node.setup_white.erase(point)
+	else:
+		(root_node.setup_black if colour == Board.Stone.BLACK else root_node.setup_white).append(point)
+	root_node.board = null
+	setup_help.text = SETUP_HELP
+	if existing == Board.Stone.EMPTY and not _all_groups_breathe(flow.tree.board_at(root_node), point):
+		(root_node.setup_black if colour == Board.Stone.BLACK else root_node.setup_white).erase(point)
+		root_node.board = null
+		setup_help.text = "%s has no liberties there: a group would be captured.\n%s" \
+			% [Coords.to_gtp(point.x, point.y, flow.tree.size), SETUP_HELP]
+	_refresh()
+
+
+## True when the stone at `point` and every group next to it has a liberty.
+static func _all_groups_breathe(board: Board, point: Vector2i) -> bool:
+	var points: Array[Vector2i] = [point]
+	points.append_array(board.neighbors(point.x, point.y))
+	for p in points:
+		if board.get_stone(p.x, p.y) == Board.Stone.EMPTY:
+			continue
+		if (board.group(p.x, p.y)["liberties"] as Array).is_empty():
+			return false
+	return true
+
+
+func _clear_setup() -> void:
+	if mode != "setup":
+		return
+	flow.tree.root.setup_black.clear()
+	flow.tree.root.setup_white.clear()
+	flow.tree.root.board = null
+	setup_help.text = SETUP_HELP
+	_refresh()
+
+
+## Who moves first from the set-up position, written as PL[] on the root.
+func _apply_setup_turn() -> void:
+	var colour: int = setup_turn.get_selected_id()
+	flow.tree.extra_properties["PL"] = ["B" if colour == Board.Stone.BLACK else "W"]
+	_refresh()
+
+
+## Ends setting up. A position with stones opens in analysis mode, so clicks try
+## moves and the engine answers; puzzle mode comes on when it looks like a
+## local problem. An empty board just becomes a fresh two-player game.
+func _finish_setup() -> void:
+	if mode != "setup":
+		return
+	board_view.setup_colour = Board.Stone.EMPTY
+	var root_node: GameNode = flow.tree.root
+	root_node.board = null
+	flow.tree.go_to_root()
+	var has_stones: bool = not root_node.setup_black.is_empty() or not root_node.setup_white.is_empty()
+	_set_mode("review" if has_stones else "play")
+	_set_puzzle_mode(has_stones and looks_like_puzzle(flow.tree))
+	_refresh()
+	_request_live_analysis()
 
 
 ## A file that is a life-and-death problem: setup stones of both colours,
@@ -1080,6 +1258,9 @@ func _play_ai_move(node: GameNode) -> void:
 ## Interaction ------------------------------------------------------------
 
 func _on_board_clicked(point: Vector2i) -> void:
+	if mode == "setup":
+		_setup_click(point, setup_stone.get_selected_id())
+		return
 	if mode == "review":
 		_select_variation(point)
 		return
@@ -1092,6 +1273,13 @@ func _on_board_clicked(point: Vector2i) -> void:
 		# Save as the game goes so a crash or an abandoned window still keeps it.
 		autosave()
 	_refresh()
+
+
+## Right-click (or Shift-click): a White stone while setting up. Ignored
+## otherwise, as it always was.
+func _on_board_alt_clicked(point: Vector2i) -> void:
+	if mode == "setup":
+		_setup_click(point, Board.opposite(setup_stone.get_selected_id()))
 
 
 ## In review mode a click on an existing stone follows that variation, and a
@@ -1136,6 +1324,8 @@ func _on_navigate(direction: String) -> void:
 
 
 func _on_pass() -> void:
+	if mode == "setup":
+		return
 	if mode == "play" and not _is_ai_turn():
 		flow.pass_move()
 	_refresh()
@@ -1176,7 +1366,15 @@ func _update_panel_mode() -> void:
 	if live_toggle != null:
 		live_toggle.visible = hints
 	if puzzle_toggle != null:
-		puzzle_toggle.visible = hints
+		# Always there: turning it on during a game switches to analysis mode.
+		puzzle_toggle.visible = mode != "setup"
+	if setup_card != null:
+		setup_card.visible = mode == "setup"
+	# The engine and the review have nothing to say about a half-built position.
+	if _analysis_card != null:
+		_analysis_card.visible = mode != "setup"
+	if _review_card != null:
+		_review_card.visible = mode != "setup"
 	if puzzle_label != null:
 		puzzle_label.visible = hints and puzzle_mode
 		if puzzle_label.visible:
@@ -1230,6 +1428,8 @@ func _system_dark_mode() -> bool:
 ## Switches between play and review mode and keeps the View menu tick in step.
 func _set_mode(new_mode: String) -> void:
 	mode = new_mode
+	if board_view != null and new_mode != "setup":
+		board_view.setup_colour = Board.Stone.EMPTY
 	if view_menu != null:
 		view_menu.set_item_checked(view_menu.get_item_index(22), mode == "review")
 	if analysis_mode_toggle != null:
@@ -1253,6 +1453,8 @@ func _in_tree(node: GameNode) -> bool:
 ## game against the engine hands the move back to the opponent if it is its
 ## turn.
 func _set_analysis_mode(on: bool) -> void:
+	if mode == "setup":
+		return  # Done (E) ends setting up and opens analysis mode
 	if on and mode == "play" and not flow.over:
 		# Remember where the game stands: moves tried in analysis may extend
 		# the line from here, so "the end of the main line" is not reliable.
@@ -1305,6 +1507,8 @@ func _is_ai_turn() -> bool:
 
 
 func _on_undo() -> void:
+	if mode == "setup":
+		return
 	# Against the engine, undo returns to the human's previous turn: while the
 	# engine is still thinking that is just the human's own last move.
 	flow.undo_pair(1 if _is_ai_turn() else 2)
@@ -1312,6 +1516,8 @@ func _on_undo() -> void:
 
 
 func _on_resign() -> void:
+	if mode == "setup":
+		return
 	flow.resign(flow.tree.turn_at(flow.current()))
 	_refresh()
 
@@ -1422,6 +1628,8 @@ func _on_game_menu(id: int) -> void:
 			_on_undo()
 		4:
 			_on_resign()
+		5:
+			_start_setup()
 
 
 ## Opens the SGF dialogs at the folder this OS suggests (milestone 9), and
@@ -1473,7 +1681,7 @@ func _on_view_menu(id: int) -> void:
 		25:
 			_set_live_enabled(not live_enabled)
 		27:
-			_set_puzzle_mode(not puzzle_mode)
+			_toggle_puzzle_by_hand(not puzzle_mode)
 		20, 21, 23, 24, 26:
 			# Overlay toggles live in Settings so they persist and the settings
 			# dialog cannot drift out of step with this menu.
@@ -1583,6 +1791,10 @@ func _input(event: InputEvent) -> void:
 		return
 	if _typing_in_text_field():
 		return
+	# While setting up, only the setup keys act: P, U, arrows and the rest would
+	# add moves or move through a tree that is still being built.
+	if mode == "setup" and key.keycode not in [KEY_E, KEY_B, KEY_W]:
+		return
 	match key.keycode:
 		KEY_LEFT:
 			flow.undo_step()
@@ -1620,7 +1832,19 @@ func _input(event: InputEvent) -> void:
 			_set_live_enabled(not live_enabled)
 			accept_event()
 		KEY_Z:
-			_set_puzzle_mode(not puzzle_mode)
+			_toggle_puzzle_by_hand(not puzzle_mode)
+			accept_event()
+		KEY_B, KEY_W:
+			if mode == "setup":
+				var pick: int = Board.Stone.BLACK if key.keycode == KEY_B else Board.Stone.WHITE
+				setup_stone.select(setup_stone.get_item_index(pick))
+				board_view.setup_colour = pick
+				accept_event()
+		KEY_E:
+			if mode == "setup":
+				_finish_setup()
+			else:
+				_start_setup()
 			accept_event()
 		KEY_O:
 			var o_settings: Node = get_node_or_null("/root/Settings")
@@ -1753,6 +1977,8 @@ func _autosave_stem() -> String:
 func _turn_text(turn: int) -> String:
 	var colour: String = "Black" if turn == Board.Stone.BLACK else "White"
 	var number: int = flow.move_number() + 1
+	if mode == "setup":
+		return "Setting up  ·  %s to play first" % colour
 	if mode != "play" or ai_side == 0:
 		return "Move %d  ·  %s to play" % [number, colour]
 	if turn == ai_side:

@@ -12,7 +12,8 @@ A desktop Go app built with [Godot](https://godotengine.org) and [KataGo](https:
   - suggested moves, with win chance and score shown on each
   - hover over a suggestion to see the rest of its variation
   - an ownership overlay showing who controls each area
-- **Puzzle mode** for life-and-death problems. On its own, the engine reads the whole board and prefers big empty areas to the vital point. In puzzle mode it plays only around the problem, and the rest of the board is filled with a wall (a "tsumego frame") in the engine's copy only, so its win rate answers one question: does the group live? Puzzle files open with it on; press Z to switch it on or off.
+- **Puzzle mode** for life-and-death problems. On its own, the engine reads the whole board and prefers big empty areas to the vital point. In puzzle mode it plays only around the problem, and the rest of the board is filled with a wall (a "tsumego frame") in the engine's copy only, so its win rate answers one question: does the group live? Puzzle files open with it on; press Z (or use the switch in the Engine view) to switch it on or off.
+- **Set up a position** (Game menu, the side-panel button, or E): start from an empty board and place stones of either colour, as many of each as you like. A click places the colour you picked (B and W switch it), right-click or Shift-click places the other one, and a click on a stone removes it. Choose who plays first, then press Done (E): the position opens in analysis mode, with puzzle mode on when it looks like a local problem. Save it as SGF like any game.
 - **Variations**: click the board in analysis mode to try moves. A move tree shows every branch, and you can add a comment to any position.
 - **SGF** files: open and save them, or drag one onto the window. Properties the app doesn't use are kept as they are. Finished games are saved automatically.
 - 9×9, 13×13 and 19×19 boards; handicap games; Japanese and Chinese rules.

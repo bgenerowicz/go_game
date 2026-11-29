@@ -587,6 +587,82 @@ func _run() -> void:
 	await process_frame
 	_check(not bool(root.puzzle_mode), "an ordinary game file turns puzzle mode off")
 
+	# --- setting up a position ------------------------------------------------
+	# Start from a game with moves on it: setup must begin on an empty board.
+	root._new_game_with({"size": 19, "komi": 6.5, "rules": "japanese", "handicap": 0,
+		"profile": "", "human_colour": "random"})
+	root._on_board_clicked(Vector2i(3, 3))
+	root._on_board_clicked(Vector2i(15, 15))
+	_press(KEY_E)
+	await process_frame
+	_check(String(root.mode) == "setup", "E starts setting up a position")
+	_check(bool(root.setup_card.visible), "the setup card is shown")
+	_check(not bool(root._analysis_card.visible), "the Engine view hides while setting up")
+	_press(KEY_A)
+	_check(String(root.mode) == "setup", "A does not leave setup half-way")
+	_check(root.flow.board().stone_count(Board.Stone.BLACK) == 0
+		and root.flow.board().stone_count(Board.Stone.WHITE) == 0,
+		"setup starts on an empty board")
+	# The straight-three corner, placed stone by stone, colours not alternating.
+	for p in [Vector2i(0, 2), Vector2i(1, 2), Vector2i(2, 2), Vector2i(3, 2), Vector2i(4, 2)]:
+		root._on_board_clicked(p)
+	_check(root.flow.board().stone_count(Board.Stone.BLACK) == 5,
+		"plain clicks keep placing Black, no alternating")
+	for p in [Vector2i(4, 1), Vector2i(4, 0)]:
+		root._on_board_clicked(p)
+	_press(KEY_W)
+	for p in [Vector2i(0, 1), Vector2i(1, 1), Vector2i(2, 1), Vector2i(3, 1)]:
+		root._on_board_clicked(p)
+	_check(root.flow.board().stone_count(Board.Stone.WHITE) == 4,
+		"after W, plain clicks place White")
+	root._on_board_alt_clicked(Vector2i(10, 10))
+	_check(root.flow.board().get_stone(10, 10) == Board.Stone.BLACK,
+		"right-click places the other colour")
+	root._on_board_clicked(Vector2i(10, 10))
+	_check(root.flow.board().get_stone(10, 10) == Board.Stone.EMPTY, "clicking a stone removes it")
+	root._on_board_clicked(Vector2i(3, 0))
+	_check(root.flow.board().get_stone(3, 0) == Board.Stone.WHITE, "White D19 placed")
+	# White on T2 and S1 leaves the T1 corner with no liberty for Black.
+	root._on_board_clicked(Vector2i(18, 17))
+	root._on_board_clicked(Vector2i(17, 18))
+	_press(KEY_B)
+	root._on_board_clicked(Vector2i(18, 18))
+	_check(root.flow.board().get_stone(18, 18) == Board.Stone.EMPTY,
+		"a stone with no liberties is refused")
+	_check(String(root.setup_help.text).contains("no liberties"), "and the panel says why")
+	root._on_board_clicked(Vector2i(18, 17))
+	root._on_board_clicked(Vector2i(17, 18))
+	_press(KEY_P)
+	await process_frame
+	_check(root.flow.tree.root.children.is_empty(), "P does not pass while setting up")
+	root.setup_turn.select(root.setup_turn.get_item_index(Board.Stone.WHITE))
+	root.setup_turn.item_selected.emit(root.setup_turn.selected)
+	_check(root.flow.turn() == Board.Stone.WHITE, "To play: White")
+	_press(KEY_E)
+	await process_frame
+	_check(String(root.mode) == "review", "Done opens the position in analysis mode")
+	_check(not bool(root.setup_card.visible), "the setup card hides")
+	_check(bool(root.puzzle_mode), "a corner problem turns puzzle mode on")
+	_check(root.flow.turn() == Board.Stone.WHITE, "White is still to play")
+	var saved: String = SGF.serialise(root.flow.tree)
+	_check(saved.contains("PL[W]") and saved.contains("AB[") and saved.contains("AW["),
+		"the set-up position saves as SGF setup stones")
+	_press(KEY_E)
+	await process_frame
+	_check(root.flow.board().stone_count(Board.Stone.WHITE) == 5,
+		"setting up again keeps the stones placed before")
+	_press(KEY_E)
+	await process_frame
+	# Puzzle mode by hand during a game switches to analysis mode.
+	root._new_game_with({"size": 19, "komi": 6.5, "rules": "japanese", "handicap": 0,
+		"profile": "", "human_colour": "random"})
+	_check(bool(root.puzzle_toggle.visible), "the Puzzle mode switch is visible during a game")
+	_press(KEY_Z)
+	await process_frame
+	_check(bool(root.puzzle_mode) and String(root.mode) == "review",
+		"Z during a game turns on puzzle mode and analysis mode")
+	_press(KEY_Z)
+
 	# --- your colour is clear at the start of a game against the engine -------
 	# No engine runs here, so the opponent's side is set by hand on a fresh game.
 	root._new_game_with({"size": 19, "komi": 6.5, "rules": "japanese", "handicap": 0,

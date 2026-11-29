@@ -5,6 +5,9 @@ extends Control
 ## All geometry is derived from `size` inside _draw, so resizing just works.
 
 signal point_clicked(point: Vector2i)
+## A right-click, or a Shift-click for trackpads without one. Used to place a
+## White stone while setting up a position.
+signal point_alt_clicked(point: Vector2i)
 signal point_hovered(point: Vector2i)
 ## Mouse wheel navigation, forwarded to the game layer.
 signal navigate_requested(direction: String)
@@ -23,6 +26,9 @@ var ghost_color: int = Board.Stone.EMPTY
 ## ghost stone is drawn either. A ghost in the engine's colour under the cursor
 ## made it look as if you were playing that colour.
 var input_locked: bool = false
+## While setting up a position, the ghost shows this colour on empty points
+## (EMPTY outside setup).
+var setup_colour: int = Board.Stone.EMPTY
 ## Optional overlays, filled in by later milestones.
 var ownership: Array = []
 ## Candidate circles, built from node.analysis by set_analysis(). Each entry:
@@ -154,10 +160,13 @@ func _gui_input(event: InputEvent) -> void:
 			point_hovered.emit(hovered)
 		return
 	if event is InputEventMouseButton and event.pressed:
-		if event.button_index == MOUSE_BUTTON_LEFT:
+		if event.button_index == MOUSE_BUTTON_LEFT or event.button_index == MOUSE_BUTTON_RIGHT:
 			var clicked: Vector2i = point_at(event.position)
 			if clicked != Board.INVALID:
-				point_clicked.emit(clicked)
+				if event.button_index == MOUSE_BUTTON_RIGHT or event.shift_pressed:
+					point_alt_clicked.emit(clicked)
+				else:
+					point_clicked.emit(clicked)
 				accept_event()
 		elif event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			navigate_requested.emit("back")
@@ -175,6 +184,8 @@ func ghost_color_for(point: Vector2i) -> int:
 	var board: Board = tree.board_at(node)
 	if board.get_stone(point.x, point.y) != Board.Stone.EMPTY:
 		return Board.Stone.EMPTY
+	if setup_colour != Board.Stone.EMPTY:
+		return setup_colour
 	return tree.turn_at(node)
 
 
